@@ -1,0 +1,7 @@
+id=magpie
+name=Magpie Gateway
+version=v0.0.0
+versionCode=0
+author=hacksynth
+description=Runs the magpie LLM gateway (prebuilt Android binary from yetone/magpie-releases) on boot. Gateway 127.0.0.1:3425, web UI 127.0.0.1:3430.
+updateJson=https://raw.githubusercontent.com/hacksynth/magpie-ksu/main/update.json
