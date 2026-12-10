@@ -77,7 +77,9 @@ jobs:
             printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.p12"
             export MAGPIE_KEYSTORE_FILE="$RUNNER_TEMP/release.p12"
           else
-            echo "::warning::未配置签名密钥，使用调试签名"
+            # 发布版必须使用固定签名，否则管理器无法覆盖升级。
+            echo "::error::未配置 ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD"
+            exit 1
           fi
           gradle -p src/android :app:assembleRelease --no-daemon \
             -PmagpieVersionCode="${{ steps.meta.outputs.version_code }}" \
