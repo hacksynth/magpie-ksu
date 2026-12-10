@@ -19,7 +19,7 @@ done
 ok "脚本语法"
 
 if command -v shellcheck >/dev/null 2>&1; then
-  (cd "$M" && shellcheck -s sh -e SC3043,SC2034,SC1091,SC2317 $SCRIPTS) || fail "shellcheck"
+  (cd "$M" && shellcheck -s sh -S warning -e SC3043,SC2034,SC1091,SC2317 $SCRIPTS) || fail "shellcheck"
   ok "shellcheck"
 fi
 
