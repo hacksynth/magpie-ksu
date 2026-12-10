@@ -1,0 +1,175 @@
+#!/system/bin/sh
+#######################################
+# 文件: magpiectl
+# 功能: magpie 服务生命周期与 CLI 统一入口，供 service.sh、action.sh、WebUI 与终端调用。
+# 用法: magpiectl service start|stop|restart|toggle|status
+#       magpiectl autostart on|off|status
+#       magpiectl url | addr | log [N] | version | cli <magpie 参数...>
+# 依赖: Root、BusyBox/toybox（flock 可选）
+#######################################
+
+MODDIR="${MAGPIE_MODDIR:-$(cd "$(dirname "$0")" && pwd)}"
+DATA_DIR="${MAGPIE_DATA_DIR:-/data/adb/magpie}"
+RUN_DIR="${MAGPIE_RUNTIME_DIR:-/dev/magpie}"
+MAGPIE_BIN="$MODDIR/bin/magpie"
+CONF="$DATA_DIR/magpie.conf"
+LOG_DIR="$DATA_DIR/logs"
+PID_FILE="$RUN_DIR/magpie.pid"
+
+# 参数: 无。
+# 返回: 0=环境就绪，1=目录无法创建。
+load_env() {
+  AUTOSTART=1
+  MAGPIE_ADDR=127.0.0.1:3425
+  WEB_ENABLE=1
+  WEB_ADDR=127.0.0.1:3430
+  umask 077
+  mkdir -p "$DATA_DIR" "$LOG_DIR" "$RUN_DIR" || return 1
+  [ -f "$CONF" ] || cp "$MODDIR/magpie.conf.default" "$CONF" 2>/dev/null || true
+  # shellcheck disable=SC1090
+  [ ! -f "$CONF" ] || . "$CONF"
+  export HOME="$DATA_DIR/home"
+  export XDG_CONFIG_HOME="$DATA_DIR/config"
+  export XDG_CACHE_HOME="$DATA_DIR/cache"
+  export XDG_DATA_HOME="$DATA_DIR/data"
+  export XDG_STATE_HOME="$DATA_DIR/state"
+  export TMPDIR="$DATA_DIR/tmp"
+  export MAGPIE_ADDR
+  export PATH="$MODDIR/bin:$PATH"
+  mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$TMPDIR" || return 1
+  # 固定 Web key，重启后链接不变。
+  if [ ! -s "$DATA_DIR/web.key" ]; then
+    head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$DATA_DIR/web.key" || return 1
+  fi
+  MAGPIE_WEB_KEY="$(cat "$DATA_DIR/web.key")"
+  export MAGPIE_WEB_KEY
+}
+
+# 参数: $1 消息。
+# 返回: 0=已写入。
+log_event() {
+  printf '[%s] [module] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" >> "$LOG_DIR/module.log" 2>/dev/null || true
+}
+
+# 参数: 无。
+# 返回: 0=运行中并输出 PID，1=未运行。
+running_pid() {
+  local pid
+  [ -f "$PID_FILE" ] || return 1
+  pid="$(cat "$PID_FILE" 2>/dev/null)"
+  case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+  [ -r "/proc/$pid/cmdline" ] && tr '\0' ' ' < "/proc/$pid/cmdline" | grep -q "$MAGPIE_BIN" || return 1
+  printf '%s\n' "$pid"
+}
+
+# 参数: 无。
+# 返回: 0=已启动或已在运行，1=启动失败。
+service_start() {
+  local pid i
+  if pid="$(running_pid)"; then echo "magpie 已在运行（PID $pid）"; return 0; fi
+  [ -x "$MAGPIE_BIN" ] || { echo "缺少 $MAGPIE_BIN" >&2; return 1; }
+  if [ "$WEB_ENABLE" = 1 ]; then set -- serve "--web=$WEB_ADDR"; else set -- serve; fi
+  [ ! -f "$LOG_DIR/serve.log" ] || mv -f "$LOG_DIR/serve.log" "$LOG_DIR/serve.old.log"
+  cd "$HOME" || return 1
+  if command -v setsid >/dev/null 2>&1; then
+    setsid "$MAGPIE_BIN" "$@" < /dev/null >> "$LOG_DIR/serve.log" 2>&1 9>&- &
+  else
+    nohup "$MAGPIE_BIN" "$@" < /dev/null >> "$LOG_DIR/serve.log" 2>&1 9>&- &
+  fi
+  echo $! > "$PID_FILE"
+  i=0
+  while [ "$i" -lt 6 ]; do
+    sleep 0.5
+    i=$((i + 1))
+    running_pid >/dev/null || { log_event "启动失败"; echo "magpie 启动失败，见 $LOG_DIR/serve.log" >&2; rm -f "$PID_FILE"; return 1; }
+  done
+  log_event "已启动 PID $(cat "$PID_FILE")"
+  echo "magpie 已启动（PID $(cat "$PID_FILE")）"
+}
+
+# 参数: 无。
+# 返回: 0=已停止或未运行。
+service_stop() {
+  local pid i=0
+  pid="$(running_pid)" || { rm -f "$PID_FILE"; echo "magpie 未运行"; return 0; }
+  # SIGTERM 让 magpie 排空进行中的请求后退出。
+  kill -TERM "$pid" 2>/dev/null
+  while [ -d "/proc/$pid" ] && [ "$i" -lt 30 ]; do sleep 0.5; i=$((i + 1)); done
+  [ ! -d "/proc/$pid" ] || kill -KILL "$pid" 2>/dev/null
+  rm -f "$PID_FILE"
+  log_event "已停止 PID $pid"
+  echo "magpie 已停止"
+}
+
+# 参数: 无。
+# 返回: 0=运行中，3=未运行（同 LSB status 约定）。
+service_status() {
+  local pid
+  if pid="$(running_pid)"; then
+    echo "running $pid"
+    return 0
+  fi
+  echo "stopped"
+  return 3
+}
+
+web_url() { printf 'http://%s/?k=%s\n' "$WEB_ADDR" "$MAGPIE_WEB_KEY"; }
+
+# 参数: $1 on|off|status。
+# 返回: 0=成功，2=参数错误。
+autostart() {
+  case "$1" in
+    on|off)
+      local v=0
+      [ "$1" = on ] && v=1
+      if grep -q '^AUTOSTART=' "$CONF"; then
+        sed -i "s/^AUTOSTART=.*/AUTOSTART=$v/" "$CONF"
+      else
+        echo "AUTOSTART=$v" >> "$CONF"
+      fi
+      echo "开机自启：$1"
+      ;;
+    status|'') [ "$AUTOSTART" = 1 ] && echo on || echo off ;;
+    *) return 2 ;;
+  esac
+}
+
+# 参数: 子命令。
+# 返回: 0=成功，非零=失败。
+with_lock() {
+  if command -v flock >/dev/null 2>&1; then
+    (
+      exec 9>"$RUN_DIR/service.lock"
+      flock -w 30 9 || { echo "另一个操作进行中" >&2; exit 1; }
+      "$@"
+    )
+  else
+    "$@"
+  fi
+}
+
+usage() {
+  sed -n 's/^# 用法: //p; s/^#       //p' "$0" | head -n 4
+}
+
+load_env || { echo "无法初始化 $DATA_DIR" >&2; exit 1; }
+
+case "${1:-}" in
+  service)
+    case "${2:-}" in
+      start) with_lock service_start ;;
+      stop) with_lock service_stop ;;
+      restart) with_lock service_stop && with_lock service_start ;;
+      toggle) if running_pid >/dev/null; then with_lock service_stop; else with_lock service_start; fi ;;
+      status) service_status ;;
+      *) usage; exit 2 ;;
+    esac
+    ;;
+  autostart) autostart "${2:-status}" ;;
+  url) web_url ;;
+  addr) echo "$MAGPIE_ADDR" ;;
+  log) tail -n "${2:-80}" "$LOG_DIR/serve.log" 2>/dev/null ;;
+  version) cat "$MODDIR/magpie.version" 2>/dev/null ;;
+  cli) shift; cd "$HOME" && exec "$MAGPIE_BIN" "$@" ;;
+  *) usage; exit 2 ;;
+esac

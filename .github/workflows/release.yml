@@ -1,0 +1,95 @@
+name: 发布（Release）
+
+on:
+  workflow_dispatch:
+    inputs:
+      magpie_tag:
+        description: magpie 版本（留空 = 最新）
+        required: false
+  schedule:
+    - cron: "17 */6 * * *"
+  push:
+    branches: [main]
+    paths: ["src/module/**", ".github/scripts/**", ".github/workflows/release.yml"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: 构建并发布模块
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 解析版本
+        id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh .github/scripts/build-metadata.sh "${{ github.event.inputs.magpie_tag }}"
+
+      - name: 检查是否已发布
+        id: exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "${{ steps.meta.outputs.tag }}" >/dev/null 2>&1; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"; echo "已存在 ${{ steps.meta.outputs.tag }}，跳过"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 测试
+        if: steps.exists.outputs.skip == 'false'
+        run: sh tests/module_scripts_test.sh
+
+      - name: 下载并校验 magpie 二进制
+        if: steps.exists.outputs.skip == 'false'
+        run: sh .github/scripts/fetch-magpie.sh "${{ steps.meta.outputs.magpie_tag }}" src/module/bin/magpie
+
+      - name: 打包模块
+        if: steps.exists.outputs.skip == 'false'
+        run: |
+          sh .github/scripts/package-module.sh src/module dist \
+            "${{ steps.meta.outputs.module_name }}" \
+            "${{ steps.meta.outputs.tag }}" \
+            "${{ steps.meta.outputs.version_code }}" \
+            "${{ steps.meta.outputs.magpie_tag }}"
+          ls -l dist
+
+      - name: 生成更新清单与发布说明
+        if: steps.exists.outputs.skip == 'false'
+        env:
+          REPO: ${{ github.repository }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          MAGPIE_TAG: ${{ steps.meta.outputs.magpie_tag }}
+          CODE: ${{ steps.meta.outputs.version_code }}
+          NAME: ${{ steps.meta.outputs.module_name }}
+        run: |
+          jq -n --arg version "$TAG" --argjson versionCode "$CODE" \
+            --arg zipUrl "https://github.com/$REPO/releases/download/$TAG/$NAME" \
+            --arg changelog "https://github.com/$REPO/releases/download/$TAG/changelog.md" \
+            '{version:$version, versionCode:$versionCode, zipUrl:$zipUrl, changelog:$changelog}' > dist/update.json
+          {
+            echo "## $TAG"
+            echo
+            echo "- magpie [$MAGPIE_TAG](https://github.com/yetone/magpie-releases/releases/tag/$MAGPIE_TAG)（magpie-cli-android-arm64，SHA256 已校验）"
+            echo "- 模块构建号 r${TAG##*-r}：$(git log -1 --format='%h %s')"
+          } > dist/changelog.md
+          cat dist/update.json dist/changelog.md
+
+      - name: 发布 GitHub Release
+        if: steps.exists.outputs.skip == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          gh release create "$TAG" dist/*.zip dist/update.json dist/changelog.md \
+            --title "Magpie $TAG" --notes-file dist/changelog.md --target "$GITHUB_SHA" --latest

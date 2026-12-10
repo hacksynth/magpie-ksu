@@ -1,0 +1,11 @@
+# 文件: /data/adb/magpie/magpie.conf
+# 功能: magpie 服务配置，修改后执行 magpiectl service restart 生效。
+
+# 开机自启：1=开启，0=手动启动
+AUTOSTART=1
+# 网关监听地址；0.0.0.0 会在局域网共享，远程请求需 gateway key（magpiectl cli gateway-key add <名字>）
+MAGPIE_ADDR=127.0.0.1:3425
+# Web UI：1=随服务启动，0=仅网关
+WEB_ENABLE=1
+# Web UI 监听地址；持有链接（含 key）即可修改设置
+WEB_ADDR=127.0.0.1:3430

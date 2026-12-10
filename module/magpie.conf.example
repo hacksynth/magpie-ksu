@@ -1,8 +1,0 @@
-# /data/adb/magpie/magpie.conf  — read by the module at start
-# Gateway address. 0.0.0.0 shares it on the LAN (remote requests then need a gateway key:
-#   su -c magpie gateway-key add phone)
-MAGPIE_ADDR=127.0.0.1:3425
-# 1: serve magpie's web UI from the same process; 0: gateway only
-WEB_ENABLE=1
-# Web UI address. Anyone with the link (contains the key) can change settings.
-WEB_ADDR=127.0.0.1:3430

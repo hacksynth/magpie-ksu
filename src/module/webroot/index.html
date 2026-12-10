@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" type="image/svg+xml" href="./favicon.svg">
+<link rel="stylesheet" href="https://mui.kernelsu.org/internal/insets.css">
+<title>Magpie</title>
+<style>
+:root{--bg:#f0f0f0;--fg:#181818;--card:#fff;--muted:#777;--ok:#1a7f37;--bad:#c62828}
+@media (prefers-color-scheme:dark){:root{--bg:#181818;--fg:#eee;--card:#242424;--muted:#999}}
+body{margin:0;font-family:ui-monospace,"IBM Plex Mono",monospace;background:var(--bg);color:var(--fg);
+ padding:calc(var(--window-inset-top,0px) + 16px) 16px calc(var(--window-inset-bottom,0px) + 16px)}
+h1{font-size:20px;margin:0 0 12px}
+.card{background:var(--card);border-radius:12px;padding:12px 14px;margin-bottom:12px}
+.row{display:flex;justify-content:space-between;margin:4px 0;font-size:14px;gap:8px}
+.row span:last-child{text-align:right;word-break:break-all}
+.ok{color:var(--ok)}.bad{color:var(--bad)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+button{padding:12px;font:inherit;font-size:14px;border:0;border-radius:10px;background:var(--card);color:var(--fg)}
+button:active{opacity:.6}
+pre{white-space:pre-wrap;word-break:break-all;font-size:11px;max-height:50vh;overflow:auto;margin:0}
+</style>
+</head>
+<body>
+<h1>Magpie</h1>
+<div class="card">
+ <div class="row"><span>服务</span><span id="st">…</span></div>
+ <div class="row"><span>版本</span><span id="ver">…</span></div>
+ <div class="row"><span>开机自启</span><span id="auto">…</span></div>
+ <div class="row"><span>Web UI</span><span id="url">…</span></div>
+</div>
+<div class="grid">
+ <button data-c="service toggle">启动 / 停止</button>
+ <button data-c="service restart">重启</button>
+ <button id="open">浏览器打开 Web UI</button>
+ <button id="here">在此打开 Web UI</button>
+ <button id="autoBtn">切换开机自启</button>
+ <button id="logBtn">查看日志</button>
+</div>
+<div class="card" style="margin-top:12px"><pre id="out">$ </pre></div>
+<script>
+const CTL='/data/adb/modules/magpie/magpiectl';
+let n=0;
+function exec(cmd){return new Promise(r=>{
+  if(typeof ksu==='undefined'){r({errno:1,stdout:'',stderr:'ksu 不可用'});return}
+  const cb='__mp'+(n++);window[cb]=(errno,stdout,stderr)=>{delete window[cb];r({errno,stdout,stderr})};
+  ksu.exec(cmd,'{}',cb)})}
+const ctl=a=>exec(CTL+' '+a);
+const $=id=>document.getElementById(id);
+async function refresh(){
+  const s=(await ctl('service status')).stdout.trim();
+  $('st').textContent=s.startsWith('running')?'运行中 · PID '+s.split(' ')[1]:'已停止';
+  $('st').className=s.startsWith('running')?'ok':'bad';
+  $('ver').textContent=(await ctl('version')).stdout.trim();
+  $('auto').textContent=(await ctl('autostart status')).stdout.trim()==='on'?'开':'关';
+  const u=(await ctl('url')).stdout.trim();$('url').textContent=u.replace(/k=.*/,'k=••••');$('url').dataset.u=u;
+}
+async function run(a){$('out').textContent='$ magpiectl '+a+'\n';const r=await ctl(a);$('out').textContent+=r.stdout+r.stderr;refresh()}
+document.querySelectorAll('[data-c]').forEach(b=>b.onclick=()=>run(b.dataset.c));
+$('autoBtn').onclick=()=>run('autostart '+($('auto').textContent==='开'?'off':'on'));
+$('logBtn').onclick=()=>run('log 120');
+$('open').onclick=()=>exec(`am start -a android.intent.action.VIEW -d '${$('url').dataset.u}'`);
+$('here').onclick=()=>{location.href=$('url').dataset.u};
+refresh();
+</script>
+</body>
+</html>
