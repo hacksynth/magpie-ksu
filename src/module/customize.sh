@@ -134,6 +134,38 @@ prepare_data() {
   [ -f "$DATA_DIR/magpie.conf" ] || cp "$MODPATH/magpie.conf.default" "$DATA_DIR/magpie.conf"
 }
 
+# 参数: 无。
+# 返回: 0=完成（APK 安装失败不阻塞模块安装）。
+install_bundled_manager() {
+  local apk="$MODPATH/Magpie.apk" tmp_apk output
+  [ -s "$apk" ] || return 0
+  if [ "${BOOTMODE:-false}" != true ]; then
+    print_warn "Recovery 环境无法安装管理器，请开机后从 Release 下载 APK"
+    rm -f "$apk"
+    return 0
+  fi
+  print_title "Magpie 管理器"
+  ui_print "  [音量+] 安装或更新管理器（默认，10 秒无操作）"
+  ui_print "  [音量-] 跳过"
+  wait_volume_key 10 || true
+  stop_key_listener
+  if [ "$VOLUME_KEY" = down ]; then
+    print_step "已跳过管理器安装"
+  else
+    # PackageManager 无法读取 /data/adb 下的文件，先复制到 shell 可读的临时目录。
+    tmp_apk="/data/local/tmp/magpie-manager-$$.apk"
+    cp "$apk" "$tmp_apk" && chmod 0644 "$tmp_apk" && chcon u:object_r:apk_data_file:s0 "$tmp_apk" 2>/dev/null
+    if output="$(pm install -r "$tmp_apk" < /dev/null 2>&1)"; then
+      print_ok "管理器安装成功"
+    else
+      print_warn "管理器安装失败，模块安装继续"
+      ui_print "  $output"
+    fi
+    rm -f "$tmp_apk"
+  fi
+  rm -f "$apk"
+}
+
 write_log() {
   mkdir -p "$DATA_DIR/logs" 2>/dev/null || return 0
   printf '[%s] [%s] [module.update] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" "$2" \
@@ -216,6 +248,7 @@ unzip -o "$ZIPFILE" -x 'META-INF/*' -d "$MODPATH" >/dev/null 2>&1 \
   && validate_stage && set_permissions \
   || { print_error "安装包或权限检查失败"; exit 1; }
 print_ok "安装包校验通过"
+install_bundled_manager
 prepare_data || { print_error "数据目录准备失败"; exit 1; }
 print_ok "数据目录：$DATA_DIR"
 

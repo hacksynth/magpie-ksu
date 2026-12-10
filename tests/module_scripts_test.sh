@@ -72,4 +72,14 @@ ok "WEB_ENABLE=0"
 
 [ "$(ctl cli provider list)" = "cli:provider list" ] || fail "cli 透传"
 ok "cli 透传"
+ctl info | grep -qx 'status=stopped' || fail "info status"
+ctl info | grep -qx 'addr=127.0.0.1:3425' || fail "info addr"
+ctl config set MAGPIE_ADDR 0.0.0.0:4000 || fail "config set"
+ctl info | grep -qx 'addr=0.0.0.0:4000' || fail "config set 生效"
+ctl config set WEB_ADDR 0.0.0.0:4001 && ctl url | grep -q '^http://127.0.0.1:4001/' || fail "url 回环替换"
+ctl config set MAGPIE_ADDR 'x;rm -rf /' 2>/dev/null && fail "应拒绝非法值" || true
+ctl config set EVIL 1 2>/dev/null && fail "应拒绝未知键" || true
+ctl config set WEB_ENABLE 2 2>/dev/null && fail "WEB_ENABLE 校验" || true
+ctl log 5 module | grep -q '已停止' || fail "模块日志"
+ok "info / config / log"
 printf '全部通过\n'

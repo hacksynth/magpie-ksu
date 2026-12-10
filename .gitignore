@@ -1,3 +1,8 @@
 dist/
 *.zip
 src/module/bin/magpie
+src/module/Magpie.apk
+src/android/.gradle/
+src/android/build/
+src/android/app/build/
+src/android/local.properties

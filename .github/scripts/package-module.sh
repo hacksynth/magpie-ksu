@@ -23,7 +23,9 @@ printf '%s\n' "$6" > "$stage/magpie.version"
 
 (
   cd "$stage"
-  7z a -tzip -mm=XZ -mx=9 "$module" . -x!module.prop
+  7z a -tzip -mm=XZ -mx=9 "$module" . -x!module.prop -x!Magpie.apk
+  # module.prop 与已压缩的 APK 直接存储。
   7z a -tzip -mx=0 "$module" module.prop
+  [ ! -f Magpie.apk ] || 7z a -tzip -mx=0 "$module" Magpie.apk
 )
 7z t "$module"
